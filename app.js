@@ -14,38 +14,73 @@
     const body = document.getElementById("letter-message");
     const replyBody = document.getElementById("letter-reply");
     const composeSummary = document.querySelector("#letter-compose summary");
+    const reading = document.getElementById("letter-reading");
+    const prompt = document.getElementById("reply-first-prompt");
+    const partnerForm = document.getElementById("partner-form");
+    const partnerReply = document.getElementById("partner-reply");
+    const returnShare = document.getElementById("return-share");
+    const returnUrl = document.getElementById("return-url");
+    const reveal = document.getElementById("reveal-letter");
+    const legacyReply = document.getElementById("legacy-reply-field");
+    const returnStatus = document.getElementById("return-status");
+    const localNote = document.getElementById("letter-local-note");
+    const compose = document.getElementById("letter-compose");
     const defaultTitle = title.textContent;
     const defaultMessage = body.textContent;
+    let state = "new";
+    let sealedName = "";
+    let sealedMessage = "";
+    let generatedReply = "";
+
+    function resetPartner() {
+      partnerReply.value = "";
+      partnerReply.setCustomValidity("");
+      partnerForm.hidden = true;
+      returnShare.hidden = true;
+      returnUrl.value = "";
+      returnStatus.textContent = "";
+      reveal.hidden = true;
+      generatedReply = "";
+    }
 
     function renderLetter() {
       const params = new URLSearchParams(location.hash.slice(1));
-      const parsed = fields.map(field => (params.get(field.name) || "").trim().slice(0, field.maxLength));
-      const shared = Boolean(parsed[0] && parsed[1]);
-      const values = shared ? parsed : fields.map(() => "");
+      const values = fields.map(field => (params.get(field.name) || "").trim().slice(0, field.maxLength));
+      const validLetter = Boolean(values[0] && values[1]);
+      const validReply = Boolean(values[0] && values[2]);
+      state = params.get("mode") === "reply-first" && validLetter ? "sealed" :
+        (params.get("mode") === "reply" && validReply ? "return" : (validLetter ? "legacy" : "new"));
       const [name, message, reply] = values;
-      title.textContent = shared ? `ถึง ${name}` : defaultTitle;
-      body.textContent = shared ? message : defaultMessage;
-      replyBody.textContent = reply || "ยังไม่มีข้อความตอบกลับ — ผู้รับสามารถเขียนตอบกลับและสร้างลิงก์ใหม่ได้";
+      sealedName = state === "sealed" ? name : "";
+      sealedMessage = state === "sealed" ? message : "";
+      title.textContent = state === "return" ? `คำตอบจาก ${name}` :
+        (state === "sealed" ? `ถึง ${name} · เขียนก่อนเปิดจดหมาย` : (state === "legacy" ? `ถึง ${name}` : defaultTitle));
+      body.textContent = state === "sealed" || state === "return" ? "" : (state === "legacy" ? message : defaultMessage);
+      replyBody.textContent = state === "sealed" ? "" : (state === "return" ? reply : (state === "legacy" ? (reply || "ยังไม่มีข้อความตอบกลับ") : "ยังไม่มีข้อความตอบกลับ"));
       fields.forEach((field, index) => {
         field.setCustomValidity("");
-        field.value = values[index];
+        field.value = state === "legacy" ? values[index] : "";
       });
-      composeSummary.textContent = shared ? "เขียนตอบกลับ" : "เขียนจดหมายส่งให้คนพิเศษ";
+      composeSummary.textContent = state === "legacy" ? "เขียนตอบกลับ" : "เขียนจดหมายส่งให้คนพิเศษ";
+      const filePage = location.protocol === "file:";
+      compose.hidden = filePage || (state !== "new" && state !== "legacy");
+      legacyReply.hidden = state !== "legacy";
       share.hidden = true;
       link.value = "";
       status.textContent = "";
+      prompt.hidden = state !== "sealed";
+      reading.hidden = state === "sealed";
+      reading.querySelector("#letter-from-label").parentElement.hidden = state === "return";
+      resetPartner();
+      partnerForm.hidden = state !== "sealed" || filePage;
+      localNote.hidden = !filePage;
+      if (letter.open && !partnerForm.hidden) partnerReply.focus();
     }
 
     window.addEventListener("hashchange", renderLetter);
     renderLetter();
     open.addEventListener("click", () => letter.showModal());
     open.hidden = false;
-    if (location.protocol === "file:") {
-      document.getElementById("letter-compose").hidden = true;
-      document.getElementById("letter-local-note").hidden = false;
-      return;
-    }
-
     form.addEventListener("input", event => {
       event.target.setCustomValidity("");
       share.hidden = true;
@@ -62,7 +97,10 @@
       }
       const url = new URL(location.href);
       url.search = "";
-      url.hash = new URLSearchParams(fields.filter(field => field.value.trim()).map(field => [field.name, field.value.trim()]));
+      const pairs = fields.slice(0, 2).map(field => [field.name, field.value.trim()]);
+      if (state !== "legacy") pairs.push(["mode", "reply-first"]);
+      else if (fields[2].value.trim()) pairs.push(["reply", fields[2].value.trim()]);
+      url.hash = new URLSearchParams(pairs);
       link.value = url.href;
       share.hidden = false;
       link.focus();
@@ -71,12 +109,62 @@
     document.getElementById("copy-letter").addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(link.value);
-        status.textContent = "คัดลอกลิงก์แล้ว";
+        status.textContent = "คัดลอกลิงก์แล้ว ส่งให้คนสำคัญทางแชต";
       } catch {
         link.focus();
         link.select();
-        status.textContent = "คัดลอกลิงก์จากช่องด้านบนได้เลย";
+        status.textContent = "คัดลอกลิงก์จากช่องด้านบน แล้วส่งให้คนสำคัญทางแชต";
       }
+    });
+    partnerForm.addEventListener("input", () => {
+      partnerReply.setCustomValidity("");
+      generatedReply = "";
+      returnShare.hidden = true;
+      reveal.hidden = true;
+      returnUrl.value = "";
+      returnStatus.textContent = "";
+    });
+    partnerForm.addEventListener("submit", event => {
+      event.preventDefault();
+      const value = partnerReply.value.trim();
+      if (!value) {
+        partnerReply.setCustomValidity("กรุณาเขียนคำตอบก่อนสร้างลิงก์");
+        partnerReply.reportValidity();
+        return;
+      }
+      if (location.protocol === "file:" || state !== "sealed") return;
+      generatedReply = value;
+      const params = new URLSearchParams({ mode: "reply", to: sealedName, reply: value });
+      const url = new URL(location.href);
+      url.search = "";
+      url.hash = params;
+      returnUrl.value = url.href;
+      returnShare.hidden = false;
+      reveal.hidden = false;
+      returnUrl.focus();
+      returnUrl.select();
+    });
+    document.getElementById("copy-return").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(returnUrl.value);
+        returnStatus.textContent = "คัดลอกลิงก์แล้ว ส่งกลับทางแชตด้วยตัวเอง";
+      } catch {
+        returnUrl.focus();
+        returnUrl.select();
+        returnStatus.textContent = "คัดลอกลิงก์จากช่องด้านบน แล้วส่งกลับทางแชตด้วยตัวเอง";
+      }
+    });
+    reveal.addEventListener("click", () => {
+      if (!generatedReply || generatedReply !== partnerReply.value.trim()) return;
+      body.textContent = sealedMessage;
+      replyBody.textContent = generatedReply;
+      reading.hidden = false;
+      title.textContent = `ถึง ${sealedName}`;
+      partnerForm.hidden = true;
+      prompt.hidden = true;
+      returnShare.hidden = true;
+      title.tabIndex = -1;
+      title.focus();
     });
   }
 

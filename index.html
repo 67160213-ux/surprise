@@ -198,16 +198,31 @@
   <dialog id="letter" class="letter" aria-labelledby="letter-title">
     <span class="letter-seal" aria-hidden="true">♡</span>
     <h2 id="letter-title">ถึงคนสำคัญ</h2>
-    <section class="letter-section" aria-labelledby="letter-from-label">
-      <h3 id="letter-from-label">จากคนเริ่มจดหมาย</h3>
-      <p id="letter-message">ขอบคุณที่ทำให้วันธรรมดาของปีนี้น่าจดจำ ปีหน้าเรามาหาเรื่องเล็ก ๆ ให้ยิ้มด้วยกันอีกนะ ♡</p>
-    </section>
-    <section class="letter-section" aria-labelledby="letter-reply-label">
-      <h3 id="letter-reply-label">ข้อความตอบกลับจากคนรับ</h3>
-      <p id="letter-reply">ยังไม่มีข้อความตอบกลับ</p>
-    </section>
-
-    <p id="letter-local-note" class="letter-help" hidden>เปิดเว็บที่เผยแพร่แล้วเพื่อสร้างลิงก์ส่งให้คนอื่น</p>
+    <p id="reply-first-prompt" class="letter-help" hidden>คนสำคัญอยากให้คุณเขียนตอบกลับก่อน แล้วค่อยเปิดอ่านข้อความที่เตรียมไว้</p>
+    <form id="partner-form" hidden>
+      <label for="partner-reply">เขียนคำตอบถึงคนเริ่มจดหมายก่อน (ไม่เกิน 240 ตัวอักษร)</label>
+      <textarea id="partner-reply" maxlength="240" rows="3" required></textarea>
+      <button type="submit">สร้างลิงก์คำตอบ</button>
+    </form>
+    <div id="return-share" hidden>
+      <label for="return-url">ส่งลิงก์นี้กลับไปให้คนเริ่มจดหมายทางแชต</label>
+      <input id="return-url" readonly>
+      <button id="copy-return" type="button">คัดลอกลิงก์คำตอบ</button>
+      <p id="return-status" class="letter-help" role="status"></p>
+      <p class="letter-help">คัดลอกลิงก์ แล้วส่งกลับทางแชตด้วยตัวเอง ก่อนกดยืนยัน</p>
+      <button id="reveal-letter" type="button" hidden>ส่งคำตอบแล้ว เปิดจดหมาย</button>
+    </div>
+    <div id="letter-reading">
+      <section class="letter-section" aria-labelledby="letter-from-label">
+        <h3 id="letter-from-label">จากคนเริ่มจดหมาย</h3>
+        <p id="letter-message">ขอบคุณที่ทำให้วันธรรมดาของปีนี้น่าจดจำ ปีหน้าเรามาหาเรื่องเล็ก ๆ ให้ยิ้มด้วยกันอีกนะ ♡</p>
+      </section>
+      <section class="letter-section" aria-labelledby="letter-reply-label">
+        <h3 id="letter-reply-label">ข้อความตอบกลับจากคนรับ</h3>
+        <p id="letter-reply">ยังไม่มีข้อความตอบกลับ</p>
+      </section>
+    </div>
+    <p id="letter-local-note" class="letter-help" hidden>เปิดเว็บผ่าน HTTP เพื่อสร้างลิงก์ส่งให้คนอื่น</p>
     <details id="letter-compose" class="letter-compose">
       <summary>เขียนจดหมายส่งให้คนพิเศษ</summary>
       <form id="letter-form">
@@ -215,13 +230,15 @@
         <input id="letter-name" name="to" maxlength="40" placeholder="เช่น คนโปรดของเรา" required>
         <label for="letter-wish">ข้อความถึงเขา</label>
         <textarea id="letter-wish" name="wish" maxlength="240" rows="3" required></textarea>
-        <label for="letter-reply-input">ข้อความตอบกลับจากคนรับ (ไม่บังคับ)</label>
-        <textarea id="letter-reply-input" name="reply" maxlength="240" rows="3"></textarea>
-        <p class="letter-help">เปิดลิงก์ที่ได้รับเพื่อเติมข้อความตอบกลับ แล้วสร้างลิงก์ใหม่ส่งกลับให้คนเริ่มจดหมาย ไม่มีการส่งอัตโนมัติ คนที่มีลิงก์อ่านได้</p>
+        <div id="legacy-reply-field" hidden>
+          <label for="letter-reply-input">ข้อความตอบกลับจากคนรับ (ไม่บังคับ)</label>
+          <textarea id="letter-reply-input" name="reply" maxlength="240" rows="3"></textarea>
+        </div>
+        <p class="letter-help">อีกทางเลือก: เริ่มจดหมายด้วยการให้คนสำคัญเขียนก่อน การซ่อนข้อความเป็นส่วนหนึ่งของประสบการณ์ ไม่ใช่ความลับจริง ข้อความอยู่ในลิงก์และไม่มีการส่งอัตโนมัติ</p>
         <button type="submit">สร้างลิงก์จดหมาย</button>
       </form>
       <div id="letter-share" hidden>
-        <label for="letter-url">ลิงก์จดหมายสำหรับแชร์</label>
+        <label for="letter-url">ส่งลิงก์นี้ให้คนสำคัญเพื่อให้เขาเขียนก่อน</label>
         <input id="letter-url" readonly>
         <button id="copy-letter" type="button">คัดลอกลิงก์</button>
         <p id="copy-status" class="letter-help" role="status"></p>
