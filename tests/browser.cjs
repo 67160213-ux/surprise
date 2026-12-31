@@ -64,15 +64,80 @@ async function painted(page) {
   }), 'fireworks did not paint any pixels');
 }
 
+async function broadFireworks(page) {
+  const zones = await page.locator('#fireworks').evaluate(canvas => {
+    const { width, height } = canvas;
+    const pixels = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+    const regions = [[0.1, 0.35, 0.15, 0.4], [0.65, 0.9, 0.15, 0.4],
+      [0.1, 0.35, 0.6, 0.85], [0.65, 0.9, 0.6, 0.85]];
+    const counts = regions.map(([left, right, top, bottom]) => {
+      let bright = 0;
+      for (let y = Math.floor(height * top); y < height * bottom; y++) {
+        for (let x = Math.floor(width * left); x < width * right; x++) {
+          const i = (y * width + x) * 4;
+          const max = Math.max(pixels[i], pixels[i + 1], pixels[i + 2]);
+          const min = Math.min(pixels[i], pixels[i + 1], pixels[i + 2]);
+          if (pixels[i + 3] > 80 && max > 150 && max - min > 50) bright++;
+        }
+      }
+      return bright;
+    });
+    let transparent = 0;
+    for (let i = 3; i < pixels.length; i += 4) if (pixels[i] === 0) transparent++;
+    return { counts, transparentFraction: transparent / (width * height) };
+  });
+  assert.ok(zones.counts.filter(count => count >= 8).length >= 2 &&
+    zones.counts.slice(2).some(count => count >= 8), `fireworks missed distant lower zones: ${zones.counts}`);
+  assert.ok(zones.transparentFraction > 0.1, `fireworks covered canvas: ${zones.transparentFraction}`);
+}
+
 async function screenshot(page, name) {
   if (screens) await page.screenshot({ path: join(screens, `${name}.png`), scale: 'css' });
+}
+
+async function sharedLetter(page, url, mobile) {
+  const trigger = page.locator('#open-letter');
+  const dialog = page.getByRole('dialog');
+  await (mobile ? trigger.tap() : trigger.press('Enter'));
+  await text(page, '#letter-title', 'ถึงคนสำคัญ');
+  await dialog.locator('summary').click();
+  await dialog.getByLabel('ชื่อคนรับ').fill('  ');
+  await dialog.getByLabel('ข้อความถึงเขา').fill('ข้ามปีด้วยกันนะ ♡ <b>ข้อความ</b>');
+  await dialog.getByRole('button', { name: 'สร้างลิงก์จดหมาย' }).click();
+  await visible(page, '#letter-share', false);
+  assert.equal(await dialog.getByLabel('ชื่อคนรับ').evaluate(input => input.validity.customError), true);
+  await dialog.getByLabel('ชื่อคนรับ').fill('คนโปรด & เพื่อน');
+  await dialog.getByRole('button', { name: 'สร้างลิงก์จดหมาย' }).click();
+  const link = dialog.getByLabel('ลิงก์จดหมายสำหรับแชร์');
+  const generated = new URL(await link.inputValue());
+  assert.equal(generated.origin + generated.pathname, url);
+  assert.equal(generated.search, '');
+  assert.equal(generated.hash.includes('reply='), false);
+  const copy = dialog.getByRole('button', { name: 'คัดลอกลิงก์' });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await copy.click();
+  await page.waitForFunction(() => document.getElementById('copy-status').textContent === 'คัดลอกลิงก์แล้ว');
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), generated.href);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new Error('Clipboard denied'));
+  });
+  await copy.press('Enter');
+  await page.waitForFunction(() => document.getElementById('copy-status').textContent === 'คัดลอกลิงก์จากช่องด้านบนได้เลย');
+  assert.equal(await link.evaluate(input => input === document.activeElement && input.selectionEnd === input.value.length), true);
+  await dialog.getByLabel('ชื่อคนรับ').fill('ใหม่');
+  await visible(page, '#letter-share', false);
+  if (mobile) await dialog.getByRole('button', { name: 'ปิดจดหมาย' }).tap();
+  else await page.keyboard.press('Escape');
+  assert.equal(await dialog.isVisible(), false);
+  assert.equal(await trigger.evaluate(button => button === document.activeElement), true);
+  return generated.href;
 }
 
 async function main() {
   const { chromium } = require('playwright');
   if (screens) mkdirSync(screens, { recursive: true });
   const server = createServer((req, res) => {
-    const asset = assets.get(req.url);
+    const asset = assets.get(req.url.split('?')[0]);
     if (!asset) return res.writeHead(404).end();
     const [name, type] = asset;
     res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` }).end(readFileSync(join(root, name)));
@@ -122,14 +187,24 @@ async function main() {
       await screenshot(page, name);
       await page.clock.runFor(1000);
       await countdown(page, '2027', ['00', '00', '00', '01']);
+      await page.locator('#open-letter').click();
+      await visible(page, '#letter');
       await page.clock.runFor(650);
       await celebration(page);
+      await visible(page, '#letter');
+      await page.getByRole('dialog').getByRole('button', { name: 'ปิดจดหมาย' }).click();
       await visible(page, '#fireworks');
       await painted(page);
       if (name === 'desktop') await screenshot(page, 'celebration');
-      await page.clock.runFor(1100);
+      await page.clock.runFor(5800);
       await visible(page, '#fireworks');
-      await page.clock.runFor(100);
+      await painted(page);
+      await broadFireworks(page);
+      await screenshot(page, `fireworks-mid-${name}`);
+      await page.clock.runFor(800);
+      await visible(page, '#fireworks');
+      await screenshot(page, `fireworks-finale-${name}`);
+      await page.clock.runFor(1150);
       await visible(page, '#fireworks', false);
       const frames = await page.evaluate(() => window.fireworksFrames);
       await page.evaluate(() => {
@@ -146,13 +221,136 @@ async function main() {
       await visible(page, '#fireworks');
       await painted(page);
       await page.close();
-      console.log(`${name}: layout, rollover, fireworks stop, visibility and replay passed`);
+      const sender = await open(options, midnight - 3600000, `${url}?utm_source=private`);
+      const link = await sharedLetter(sender, url, options.hasTouch);
+      await sender.close();
+      const recipient = await open(options, midnight + 3600000, link);
+      await celebration(recipient);
+      await recipient.locator('#open-letter').click();
+      await text(recipient, '#letter-title', 'ถึง คนโปรด & เพื่อน');
+      await text(recipient, '#letter-message', 'ข้ามปีด้วยกันนะ ♡ <b>ข้อความ</b>');
+      assert.equal(await recipient.locator('#letter-message b').count(), 0);
+      await text(recipient, '#letter-from-label', 'จากคนเริ่มจดหมาย');
+      await text(recipient, '#letter-reply-label', 'ข้อความตอบกลับจากคนรับ');
+      assert.match(await recipient.locator('#letter-reply').textContent(), /ยังไม่มีข้อความตอบกลับ/);
+      await recipient.locator('#letter-compose summary').click();
+      await recipient.getByLabel('ชื่อคนรับ').fill('  ');
+      await recipient.getByRole('button', { name: 'สร้างลิงก์จดหมาย' }).click();
+      assert.equal(await recipient.getByLabel('ชื่อคนรับ').evaluate(input => input.validity.customError), true);
+      await recipient.evaluate(hash => { location.hash = `${hash}&reply=ข้อความเดิม`; }, new URL(link).hash);
+      await recipient.waitForFunction(() => !document.getElementById('letter-name').validity.customError);
+      await recipient.getByLabel('ข้อความตอบกลับจากคนรับ (ไม่บังคับ)').fill('ดีใจที่มีเธอ <b>กลับบ้าน</b>');
+      await recipient.getByRole('button', { name: 'สร้างลิงก์จดหมาย' }).click();
+      const onlyReplyLink = await recipient.getByLabel('ลิงก์จดหมายสำหรับแชร์').inputValue();
+      assert.ok(new URL(onlyReplyLink).hash.includes('reply='));
+      await screenshot(recipient, `letter-${name}`);
+      await text(recipient, '#letter-compose summary', 'เขียนตอบกลับ');
+      assert.equal(await recipient.getByLabel('ข้อความถึงเขา').inputValue(), 'ข้ามปีด้วยกันนะ ♡ <b>ข้อความ</b>');
+      const replyBox = await recipient.locator('#letter-reply-input').evaluate(el => ({ max: el.maxLength }));
+      assert.equal(replyBox.max, 240);
+      const secondLink = onlyReplyLink;
+      const decoded = new URL(secondLink).hash;
+      assert.ok(decoded.includes('reply='));
+      const fresh = await open(options, midnight + 7200000, secondLink);
+      await fresh.locator('#open-letter').click();
+      await text(fresh, '#letter-message', 'ข้ามปีด้วยกันนะ ♡ <b>ข้อความ</b>');
+      await text(fresh, '#letter-reply', 'ดีใจที่มีเธอ <b>กลับบ้าน</b>');
+      assert.equal(await fresh.locator('#letter-reply b').count(), 0);
+      const bounded = await open(options, midnight + 7200000,
+        `${url}#to=${encodeURIComponent('คนรับ')}&wish=${encodeURIComponent('ข้อความแรก')}&reply=${encodeURIComponent('ก'.repeat(241))}`);
+      await bounded.locator('#open-letter').click();
+      assert.equal((await bounded.locator('#letter-reply').textContent()).length, 240);
+      await bounded.close();
+      await fresh.locator('#letter-compose summary').click();
+      await fresh.getByLabel('ข้อความตอบกลับจากคนรับ (ไม่บังคับ)').fill('');
+      await fresh.getByLabel('ชื่อคนรับ').fill('สลับจดหมาย');
+      await fresh.evaluate(() => { location.hash = '#to=ใหม่&wish=ข้อความใหม่'; });
+      await fresh.waitForFunction(() => document.getElementById('letter-name').value === 'ใหม่');
+      assert.equal(await fresh.locator('#letter-reply-input').inputValue(), '');
+      await fresh.evaluate(() => { location.hash = '#reply=Orphan'; });
+      await fresh.waitForFunction(() => document.getElementById('letter-title').textContent === 'ถึงคนสำคัญ');
+      assert.equal(await fresh.locator('#letter-reply').textContent(), 'ยังไม่มีข้อความตอบกลับ — ผู้รับสามารถเขียนตอบกลับและสร้างลิงก์ใหม่ได้');
+      assert.equal(await fresh.locator('#letter-reply-input').inputValue(), '');
+      assert.equal(await fresh.locator('#letter-url').inputValue(), '');
+      const dialogBox = await fresh.locator('#letter').evaluate(el => ({ scroll: el.scrollHeight, client: el.clientHeight, max: getComputedStyle(el).maxHeight }));
+      assert.ok(dialogBox.client <= fresh.viewportSize().height && dialogBox.scroll >= dialogBox.client);
+      await fresh.close();
+      await recipient.goto(`${url}#to=only`);
+      await recipient.locator('#letter-title').filter({ hasText: 'ถึงคนสำคัญ' }).waitFor();
+      await recipient.close();
+      console.log(`${name}: layout, rollover, fireworks replay and shareable letter passed`);
     }
+
+    for (const [name, options] of [['desktop', { viewport: { width: 1440, height: 900 } }], ['mobile', mobile]]) {
+      const preview = await open(options, midnight - 5000, `${url}?preview=midnight`, true);
+      await countdown(preview, '2027', ['00', '00', '00', '05']);
+      await preview.clock.runFor(4000);
+      await countdown(preview, '2027', ['00', '00', '00', '01']);
+      await preview.clock.runFor(1000);
+      await celebration(preview);
+      await preview.clock.runFor(100);
+      await visible(preview, '#fireworks');
+      await painted(preview);
+      await preview.clock.runFor(6100);
+      await visible(preview, '#fireworks');
+      await broadFireworks(preview);
+      await screenshot(preview, `preview-fireworks-mid-${name}`);
+      await preview.clock.runFor(500);
+      await visible(preview, '#fireworks');
+      await screenshot(preview, `preview-fireworks-finale-${name}`);
+      await preview.clock.runFor(1150);
+      await visible(preview, '#fireworks', false);
+      await preview.locator('#replay-fireworks')[options.hasTouch ? 'tap' : 'click']();
+      await visible(preview, '#fireworks');
+      await preview.clock.runFor(100);
+      await painted(preview);
+      await preview.clock.runFor(2900);
+      await preview.locator('#replay-fireworks')[options.hasTouch ? 'tap' : 'click']();
+      await visible(preview, '#fireworks');
+      const replayFrames = await preview.evaluate(() => window.fireworksFrames);
+      await preview.clock.runFor(5000);
+      await visible(preview, '#fireworks');
+      assert.ok(await preview.evaluate(frames => window.fireworksFrames > frames, replayFrames),
+        'mid-show replay stopped at original deadline');
+      await painted(preview);
+      await preview.clock.runFor(2900);
+      await visible(preview, '#fireworks', false);
+      const stoppedFrames = await preview.evaluate(() => window.fireworksFrames);
+      await preview.clock.runFor(250);
+      assert.equal(await preview.evaluate(() => window.fireworksFrames), stoppedFrames,
+        'replayed fireworks kept drawing after stop');
+      await preview.locator('#replay-fireworks')[options.hasTouch ? 'tap' : 'click']();
+      await visible(preview, '#fireworks');
+      await preview.clock.runFor(100);
+      await painted(preview);
+      await preview.clock.setSystemTime(midnight - 5000);
+      await preview.reload();
+      await countdown(preview, '2027', ['00', '00', '00', '05']);
+      await preview.close();
+      console.log(`${name}: local midnight preview, burst replay and reload passed`);
+    }
+
+    const publicPage = await browser.newPage({ timezoneId: 'Asia/Bangkok' });
+    await publicPage.clock.setFixedTime(midnight + 86400000);
+    await publicPage.route('https://public.example/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      const asset = assets.get(path);
+      if (!asset) return route.fulfill({ status: 404 });
+      const [name, type] = asset;
+      return route.fulfill({ contentType: type, body: readFileSync(join(root, name)) });
+    });
+    await publicPage.goto('https://public.example/new-year/?preview=midnight');
+    await countdown(publicPage, '2028', ['364', '00', '00', '00']);
+    await publicPage.close();
+    console.log('public-origin preview query ignored passed');
 
     const jan1 = midnight + 12 * 3600000;
     const direct = await open(mobile, jan1, file);
     await celebration(direct);
     await visible(direct, '#replay-fireworks');
+    await direct.locator('#open-letter').tap();
+    await visible(direct, '#letter-local-note');
+    await visible(direct, '#letter-compose', false);
     const reduced = await open({ ...mobile, reducedMotion: 'reduce' }, jan1);
     await celebration(reduced);
     await visible(reduced, '#fireworks', false);

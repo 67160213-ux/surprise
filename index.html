@@ -60,6 +60,9 @@
           <p class="greeting" role="status">ขอให้ปี <strong id="greeting-year"></strong> มีเรื่องให้ยิ้มเยอะ ๆ<br>และมีคนจับมือผ่านทุกฤดู</p>
           <button id="replay-fireworks" class="replay" type="button"><span aria-hidden="true">✦</span> จุดพลุอีกครั้ง</button>
         </div>
+        <button id="open-letter" class="letter-trigger" type="button" aria-haspopup="dialog" hidden>
+          <span aria-hidden="true">✉</span> เปิดจดหมายข้ามปี
+        </button>
       </div>
 
       <div class="keepsake">
@@ -192,6 +195,43 @@
     <p>นับถอยหลังตามเวลาท้องถิ่นของคุณ</p>
   </footer>
 
+  <dialog id="letter" class="letter" aria-labelledby="letter-title">
+    <span class="letter-seal" aria-hidden="true">♡</span>
+    <h2 id="letter-title">ถึงคนสำคัญ</h2>
+    <section class="letter-section" aria-labelledby="letter-from-label">
+      <h3 id="letter-from-label">จากคนเริ่มจดหมาย</h3>
+      <p id="letter-message">ขอบคุณที่ทำให้วันธรรมดาของปีนี้น่าจดจำ ปีหน้าเรามาหาเรื่องเล็ก ๆ ให้ยิ้มด้วยกันอีกนะ ♡</p>
+    </section>
+    <section class="letter-section" aria-labelledby="letter-reply-label">
+      <h3 id="letter-reply-label">ข้อความตอบกลับจากคนรับ</h3>
+      <p id="letter-reply">ยังไม่มีข้อความตอบกลับ</p>
+    </section>
+
+    <p id="letter-local-note" class="letter-help" hidden>เปิดเว็บที่เผยแพร่แล้วเพื่อสร้างลิงก์ส่งให้คนอื่น</p>
+    <details id="letter-compose" class="letter-compose">
+      <summary>เขียนจดหมายส่งให้คนพิเศษ</summary>
+      <form id="letter-form">
+        <label for="letter-name">ชื่อคนรับ</label>
+        <input id="letter-name" name="to" maxlength="40" placeholder="เช่น คนโปรดของเรา" required>
+        <label for="letter-wish">ข้อความถึงเขา</label>
+        <textarea id="letter-wish" name="wish" maxlength="240" rows="3" required></textarea>
+        <label for="letter-reply-input">ข้อความตอบกลับจากคนรับ (ไม่บังคับ)</label>
+        <textarea id="letter-reply-input" name="reply" maxlength="240" rows="3"></textarea>
+        <p class="letter-help">เปิดลิงก์ที่ได้รับเพื่อเติมข้อความตอบกลับ แล้วสร้างลิงก์ใหม่ส่งกลับให้คนเริ่มจดหมาย ไม่มีการส่งอัตโนมัติ คนที่มีลิงก์อ่านได้</p>
+        <button type="submit">สร้างลิงก์จดหมาย</button>
+      </form>
+      <div id="letter-share" hidden>
+        <label for="letter-url">ลิงก์จดหมายสำหรับแชร์</label>
+        <input id="letter-url" readonly>
+        <button id="copy-letter" type="button">คัดลอกลิงก์</button>
+        <p id="copy-status" class="letter-help" role="status"></p>
+      </div>
+    </details>
+
+    <form method="dialog" class="letter-dismiss">
+      <button autofocus>ปิดจดหมาย</button>
+    </form>
+  </dialog>
   <canvas id="fireworks" hidden aria-hidden="true"></canvas>
 </body>
 </html>
