@@ -7,6 +7,8 @@
   <meta name="description" content="นับถอยหลังสู่ปีใหม่ไปด้วยกัน แล้วฉลองเที่ยงคืนด้วยพลุและคำอวยพร">
   <title>คืนข้ามปี · ส่งท้ายปีเก่า ต้อนรับปีใหม่</title>
   <link rel="stylesheet" href="./styles.css">
+  <script src="./supabase-config.js" defer></script>
+  <script src="./cloud-letters.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body>
@@ -63,6 +65,7 @@
         <button id="open-letter" class="letter-trigger" type="button" aria-haspopup="dialog" hidden>
           <span aria-hidden="true">✉</span> เปิดจดหมายข้ามปี
         </button>
+        <button id="open-cloud-owner" class="letter-trigger" type="button" aria-haspopup="dialog" hidden>คำตอบของฉัน</button>
       </div>
 
       <div class="keepsake">
@@ -248,6 +251,38 @@
     <form method="dialog" class="letter-dismiss">
       <button autofocus>ปิดจดหมาย</button>
     </form>
+  </dialog>
+  <dialog id="cloud-letter" class="letter" aria-labelledby="cloud-title">
+    <span class="letter-seal" aria-hidden="true">♡</span>
+    <h2 id="cloud-title">จดหมายบนคลาวด์</h2>
+    <p id="cloud-status" class="letter-help" role="status" aria-live="polite"></p>
+    <section id="cloud-owner" hidden>
+      <form id="cloud-login">
+        <label for="cloud-email">อีเมล</label><input id="cloud-email" name="email" type="email" autocomplete="username" required>
+        <label for="cloud-password">รหัสผ่าน</label><input id="cloud-password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit">เข้าสู่ระบบ</button>
+      </form>
+      <form id="cloud-create" hidden>
+        <label for="cloud-recipient">ชื่อคนรับ</label><input id="cloud-recipient" name="recipient_name" maxlength="40" required>
+        <label for="cloud-author-message">ข้อความถึงคนรับ</label><textarea id="cloud-author-message" name="author_message" maxlength="240" rows="3" required></textarea>
+        <button type="submit">สร้างจดหมาย</button>
+      </form>
+      <div id="cloud-created" hidden>
+        <label for="cloud-invite-url">ลิงก์จดหมาย</label><input id="cloud-invite-url" readonly>
+        <button id="cloud-copy-invite" type="button">คัดลอกลิงก์</button>
+      </div>
+      <h3>คำตอบของฉัน</h3><div id="cloud-inbox" class="cloud-inbox" aria-live="polite">เข้าสู่ระบบเพื่อดูคำตอบ</div>
+      <button id="cloud-refresh" type="button" hidden>โหลดคำตอบใหม่</button>
+      <button id="cloud-sign-out" type="button" hidden>ออกจากระบบ</button>
+    </section>
+    <form id="cloud-reply" hidden>
+      <p class="letter-help">เขียนถึงคนที่ส่งลิงก์ให้คุณ เมื่อบันทึกคำตอบแล้ว จดหมายที่เขาเตรียมไว้จะเปิดให้อ่าน</p>
+      <label for="cloud-reply-message">เขียนคำตอบ (ไม่เกิน 240 ตัวอักษร)</label>
+      <textarea id="cloud-reply-message" name="reply_message" maxlength="240" rows="4" required></textarea>
+      <button type="submit">ส่งคำตอบ</button>
+    </form>
+    <section id="cloud-original" class="letter-section" hidden aria-label="ข้อความจากผู้เขียน"></section>
+    <form method="dialog" class="letter-dismiss"><button autofocus>ปิดจดหมาย</button></form>
   </dialog>
   <canvas id="fireworks" hidden aria-hidden="true"></canvas>
 </body>

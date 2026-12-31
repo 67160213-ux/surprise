@@ -11,10 +11,42 @@ const assets = new Map([
   ['/new-year/', ['index.html', 'text/html']],
   ['/new-year/styles.css', ['styles.css', 'text/css']],
   ['/new-year/app.js', ['app.js', 'text/javascript']],
+  ['/new-year/cloud-letters.js', ['cloud-letters.js', 'text/javascript']],
+  ['/new-year/supabase-config.js', ['supabase-config.js', 'text/javascript']],
 ]);
 const midnight = Date.parse('2027-01-01T00:00:00+07:00');
 const mobile = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
 const screens = process.env.SURPRISE_SCREENSHOTS;
+const cloudSdkFixture = `window.supabase = { createClient: (url, key) => {
+  window.__surpriseMock = window.__surpriseMock || {};
+  let session = null;
+  let authListener = null;
+  const post = async (path, body) => {
+    if (path === 'rpc/surprise_reply_to_letter' && authListener && window.__surpriseMock.initialDuringReply) {
+      window.__surpriseMock.initialDuringReply = false;
+      authListener('INITIAL_SESSION', null);
+    }
+    const drop = path === 'rpc/surprise_reply_to_letter' && window.__surpriseMock.dropNextReply;
+    window.__surpriseMock.dropNextReply = false;
+    const response = await fetch('/__mock/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Fixture-Tenant': window.__surpriseTenantId }, body: JSON.stringify(body) });
+    const payload = await response.json();
+    if (drop && response.ok) throw new Error('fixture dropped response after commit');
+    window.__surpriseMock.lastError = response.ok ? null : payload.error;
+    return response.ok ? { data: payload.data, error: null } : { data: null, error: payload.error };
+  };
+  return { auth: {
+    getSession: async () => ({ data: { session }, error: null }),
+    signInWithPassword: async ({ email, password }) => {
+      const response = await fetch('/__mock/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
+      const payload = await response.json();
+      session = response.ok ? payload.session : null;
+      if (response.ok && authListener) authListener('SIGNED_IN', session);
+      return response.ok ? { data: { session }, error: null } : { data: { session: null }, error: payload.error };
+    },
+    signOut: async () => { session = null; if (authListener) authListener('SIGNED_OUT', null); return { error: null }; },
+    onAuthStateChange: callback => { authListener = callback; return { data: { subscription: { unsubscribe() {} } } }; }
+  }, rpc: (name, args) => post('rpc/' + name, args) };
+} };`;
 
 async function text(page, selector, expected) {
   assert.equal((await page.locator(selector).textContent()).trim(), expected, selector);
@@ -136,11 +168,142 @@ async function sharedLetter(page, url, mobile) {
   return generated.href;
 }
 
+async function setupCloudFixture(page, tenantId = require('node:crypto').randomUUID()) {
+  await page.route('**/supabase-config.js', route => route.fulfill({
+    contentType: 'text/javascript', body: "window.SURPRISE_SUPABASE = { url: 'https://surprise-test.supabase.co', publishableKey: 'sb_publishable_fixture' };"
+  }));
+  await page.addInitScript(tenant => { window.__surpriseTenantId = tenant; window.__surpriseMock = {}; }, tenantId);
+  await page.addInitScript(cloudSdkFixture);
+}
+
+async function configuredLegacy(browser, options, url) {
+  const page = await browser.newPage({ ...options });
+  await setupCloudFixture(page);
+  await page.goto(url + '#to=Configured&wish=OldLink&reply=OldReply');
+  assert.equal(await page.evaluate(() => window.SURPRISE_SUPABASE?.publishableKey), 'sb_publishable_fixture');
+  await page.locator('#open-cloud-owner').waitFor({ state: 'visible' });
+  await page.locator('#open-letter').click();
+  await text(page, '#letter-message', 'OldLink');
+  await text(page, '#letter-reply', 'OldReply');
+  await page.close();
+}
+
+async function cloudLetters(browser, options, url, name, errors) {
+  const track = page => {
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('requestfailed', request => { if (request.url().includes('supabase-js@2.121.0')) errors.push(`${request.url()}: ${request.failure().errorText}`); });
+  };
+  const tenantId = require('node:crypto').randomUUID();
+  const owner = await browser.newPage({ ...options });
+  track(owner);
+  owner.setDefaultTimeout(5000);
+  await setupCloudFixture(owner, tenantId);
+  await owner.goto(url);
+  await owner.locator('#open-cloud-owner').click();
+  await visible(owner, '#cloud-letter');
+  await visible(owner, '#cloud-inbox', false);
+  await owner.locator('#cloud-login [name="email"]').fill('owner@example.test');
+  await owner.locator('#cloud-login [name="password"]').fill('correct-horse');
+  await owner.locator('#cloud-login button[type="submit"]').click();
+  await owner.locator('#cloud-create').waitFor({ state: 'visible' });
+  await owner.locator('#cloud-create [name="recipient_name"]').fill('New Year friend');
+  await owner.locator('#cloud-create [name="author_message"]').fill('Private original message');
+  await owner.locator('#cloud-create button[type="submit"]').click();
+  await owner.locator('#cloud-created').waitFor({ state: 'visible' });
+  const inviteUrl = new URL(await owner.locator('#cloud-invite-url').inputValue());
+  const inviteParams = new URLSearchParams(inviteUrl.hash.slice(1));
+  assert.equal(inviteParams.get('mode'), 'cloud');
+  assert.match(inviteParams.get('invite'), /^[0-9a-f-]{36}$/i);
+  assert.deepEqual([...inviteParams.keys()].sort(), ['invite', 'mode']);
+  assert.equal(inviteUrl.search, '');
+  const invite = inviteParams.get('invite');
+  await screenshot(owner, `cloud-owner-${name}`);
+
+  const recipient = await browser.newPage({ ...options });
+  track(recipient);
+  recipient.setDefaultTimeout(5000);
+  await setupCloudFixture(recipient, tenantId);
+  await recipient.goto(inviteUrl.href);
+  if (!(await recipient.locator('#cloud-letter').isVisible())) await recipient.locator('#open-letter').click();
+  await visible(recipient, '#cloud-letter');
+  await visible(recipient, '#cloud-original', false);
+  await screenshot(recipient, `cloud-recipient-locked-${name}`);
+  await recipient.locator('#cloud-reply [name="reply_message"]').fill('Reply saved once');
+  await recipient.evaluate(() => { window.__surpriseMock.initialDuringReply = true; window.__surpriseMock.dropNextReply = true; });
+  await recipient.locator('#cloud-reply button[type="submit"]').click();
+  await recipient.locator('#cloud-status').filter({ hasText: 'ส่งไม่สำเร็จ' }).waitFor({ state: 'visible' });
+  assert.equal(await recipient.locator('#cloud-reply [name="reply_message"]').inputValue(), 'Reply saved once');
+  assert.equal(await recipient.locator('#cloud-reply button[type="submit"]').isEnabled(), true);
+  await recipient.locator('#cloud-reply button[type="submit"]').click();
+  await recipient.locator('#cloud-original').waitFor({ state: 'visible' });
+  await text(recipient, '#cloud-original p', 'Private original message');
+  await screenshot(recipient, `cloud-recipient-opened-${name}`);
+
+  await owner.locator('#cloud-refresh').click();
+  await owner.waitForFunction(() => document.querySelector('#cloud-inbox').textContent.includes('Reply saved once'));
+  await owner.locator('#cloud-sign-out').click();
+  await visible(owner, '#cloud-inbox', false);
+  await visible(owner, '#cloud-create', false);
+  assert.equal(await owner.locator('#cloud-inbox').textContent(), '');
+
+  const used = await browser.newPage({ ...options });
+  track(used);
+  await setupCloudFixture(used, tenantId);
+  await used.goto(inviteUrl.href);
+  if (!(await used.locator('#cloud-letter').isVisible())) await used.locator('#open-letter').click();
+  await visible(used, '#cloud-original', false);
+  await used.locator('#cloud-reply [name="reply_message"]').fill('Second reply must fail');
+  await used.locator('#cloud-reply button[type="submit"]').click();
+  await used.locator('#cloud-status').filter({ hasText: 'ไม่ถูกต้องหรือถูกใช้แล้ว' }).waitFor({ state: 'visible' });
+  await visible(used, '#cloud-original', false);
+  assert.equal(await used.evaluate(() => window.__surpriseMock.lastError.code), 'P0002');
+  await used.close();
+  await recipient.close();
+  await owner.close();
+  console.log(`${name}: mocked Supabase cloud invite, retry, one-time reply and sign-out passed`);
+}
+
 async function main() {
   const { chromium } = require('playwright');
   if (screens) mkdirSync(screens, { recursive: true });
-  const server = createServer((req, res) => {
-    const asset = assets.get(req.url.split('?')[0]);
+  const tenants = new Map();
+  const server = createServer(async (req, res) => {
+    const path = req.url.split('?')[0];
+    const send = (status, body) => res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(body));
+    if (path.startsWith('/__mock/')) {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const input = body ? JSON.parse(body) : {};
+      const tenantId = req.headers['x-fixture-tenant'] || 'default';
+      if (!tenants.has(tenantId)) tenants.set(tenantId, { letters: new Map(), receipts: new Map() });
+      const { letters, receipts } = tenants.get(tenantId);
+      if (path === '/__mock/login') {
+        if (input.email !== 'owner@example.test' || input.password !== 'correct-horse') return send(401, { error: { message: 'Invalid login' } });
+        return send(200, { session: { access_token: 'fixture-owner-token', token_type: 'bearer', user: { id: 'fixture-owner-id', email: input.email } } });
+      }
+      if (path === '/__mock/rpc/surprise_create_letter') {
+        const invite = require('node:crypto').randomUUID();
+        letters.set(invite, { invite, recipient_name: input.recipient_name, created_at: new Date().toISOString(), replied_at: null, reply: null, author_message: input.author_message });
+        return send(200, { data: invite });
+      }
+      if (path === '/__mock/rpc/surprise_list_letters') return send(200, { data: [...letters.values()].map(({ invite, recipient_name, created_at, replied_at, reply }) => ({ invite, recipient_name, created_at, replied_at, reply })) });
+      if (path === '/__mock/rpc/surprise_reply_to_letter') {
+        const receiptKey = `${input.invite_id}:${input.submission_id}`;
+        const prior = receipts.get(receiptKey);
+        const letter = letters.get(input.invite_id);
+        if (prior) {
+          if (prior.reply_message !== input.reply_message) return send(409, { error: { code: 'P0002', message: 'Receipt message mismatch' } });
+          return send(200, { data: prior.author_message });
+        }
+        if (!letter || letter.reply !== null) return send(404, { error: { code: 'P0002', message: 'Invalid or used invite' } });
+        letter.reply = input.reply_message;
+        letter.replied_at = new Date().toISOString();
+        receipts.set(receiptKey, { reply_message: input.reply_message, author_message: letter.author_message });
+        return send(200, { data: letter.author_message });
+      }
+      return send(404, { error: { message: 'Unknown fixture endpoint' } });
+    }
+    const asset = assets.get(path);
     if (!asset) return res.writeHead(404).end();
     const [name, type] = asset;
     res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` }).end(readFileSync(join(root, name)));
@@ -154,10 +317,14 @@ async function main() {
     browser = await chromium.launch({ channel: 'chrome' });
     const errors = [];
     const required = requestUrl => assets.has(new URL(requestUrl).pathname) ||
-      ['index.html', 'styles.css', 'app.js'].some(name => requestUrl === new URL(name, file).href);
+      ['index.html', 'styles.css', 'app.js', 'cloud-letters.js', 'supabase-config.js'].some(name => requestUrl === new URL(name, file).href) ||
+      requestUrl.startsWith('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/');
     async function open(options, time, urlToOpen = url, rollover = false) {
       const page = await browser.newPage({ timezoneId: 'Asia/Bangkok', ...options });
       page.setDefaultTimeout(5000);
+      await page.route('**/supabase-config.js', route => route.fulfill({
+        contentType: 'text/javascript', body: 'window.SURPRISE_SUPABASE = {};'
+      }));
       page.on('pageerror', error => errors.push(error.message));
       page.on('requestfailed', request => {
         if (required(request.url())) errors.push(`${request.url()}: ${request.failure().errorText}`);
@@ -308,6 +475,11 @@ async function main() {
       await fresh.close();
       await recipient.close();
       console.log(`${name}: layout, rollover, fireworks replay and shareable letter passed`);
+    }
+
+    for (const [name, options] of [['desktop', { viewport: { width: 1440, height: 900 } }], ['mobile', mobile]]) {
+      await configuredLegacy(browser, options, url);
+      await cloudLetters(browser, options, url, name, errors);
     }
 
     for (const [name, options] of [['desktop', { viewport: { width: 1440, height: 900 } }], ['mobile', mobile]]) {

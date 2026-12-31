@@ -79,7 +79,9 @@
 
     window.addEventListener("hashchange", renderLetter);
     renderLetter();
-    open.addEventListener("click", () => letter.showModal());
+    open.addEventListener("click", () => {
+      if (!window.SurpriseCloud?.route(true)) letter.showModal();
+    });
     open.hidden = false;
     form.addEventListener("input", event => {
       event.target.setCustomValidity("");
